@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D ハニードロップ オンライン</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: sans-serif; background: #1a1a2e; color: #fff; user-select: none; }
+  #ui-layer { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,0.75); z-index: 10; padding: 12px; overflow-y: auto; }
+  .panel { background: #16213e; padding: 20px; border-radius: 12px; width: 100%; max-width: 340px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.5); margin: 8px 0; }
+  input, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 6px; border: none; font-size: 15px; box-sizing: border-box; }
+  button { background: #e94560; color: white; font-weight: bold; cursor: pointer; }
+  button.sub { background: #0f3460; }
+  .nav-links { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+  .nav-links a { background: #0f3460; color: #ffd700; text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+  .ad-slot { background: #111; border: 1px dashed #444; color: #777; font-size: 11px; padding: 10px; width: 100%; max-width: 340px; text-align: center; border-radius: 6px; margin: 6px 0; }
+  #hud { position: absolute; top: 15px; left: 15px; z-index: 5; pointer-events: none; text-shadow: 1px 1px 3px #000; }
+  #msg { position: absolute; top: 20%; width: 100%; text-align: center; font-size: 36px; font-weight: bold; text-shadow: 2px 2px 6px #000; pointer-events: none; z-index: 6; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="hud" class="hidden">
+  <div id="hud-room">部屋: -</div>
+  <div id="hud-players">参加者: 1人</div>
+  <div style="font-size:12px; margin-top:6px;">移動: WASD / 矢印キー | ジャンプ: Space</div>
+</div>
+<div id="msg"></div>
+
+<div id="ui-layer">
+  <div class="ad-slot">広告スペース（ロビー上部バナー）</div>
+  <div id="menu-box" class="panel">
+    <h2 style="margin:0 0 10px 0;">🐝 3D ハニードロップ</h2>
+    <input id="player-name" type="text" placeholder="ニックネーム" maxlength="10" value="プレイヤー">
+    <button onclick="joinRandom()">ランダムマッチで遊ぶ</button>
+    <hr style="border-color:#0f3460; margin:12px 0;">
+    <button class="sub" onclick="createPrivate()">合言葉の部屋を作る</button>
+    <div style="display:flex; gap:6px; margin-top:6px;">
+      <input id="room-input" type="text" placeholder="4桁の合言葉" maxlength="4" style="margin:0;">
+      <button class="sub" onclick="joinPrivate()" style="margin:0; width:90px;">入室</button>
+    </div>
+    <p id="error-text" style="color:#ff6b6b; font-size:13px; margin:6px 0 0 0;"></p>
+    <div class="nav-links">
+      <a href="/">🏠 ポータル</a>
+      <a href="/splat/">🎨 インク塗り</a>
+      <a href="/runner/">🏃 ランナー</a>
+    </div>
+  </div>
+
+  <div id="lobby-box" class="panel hidden">
+    <h3 id="lobby-title">待機中...</h3>
+    <p id="room-code-display" style="font-size:22px; font-weight:bold; color:#ffd700; margin:6px 0;"></p>
+    <div id="player-list" style="margin:10px 0; text-align:left; font-size:14px;"></div>
+    <button id="start-btn" class="hidden" onclick="requestStart()">ゲーム開始！</button>
+    <p id="wait-hint" style="font-size:13px; color:#aaa;">ホストの開始を待っています...</p>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+const STORAGE_KEY_NAME = 'meme_portal_player_name';
+const STORAGE_KEY_MEME = 'meme_portal_selected_meme';
+const STATS_KEY = 'meme_portal_stats_v1';
+
+function getStats() {
+  const def = { total: { plays: 0, wins: 0 }, honey: { plays: 0, wins: 0 }, splat: { plays: 0, wins: 0, bestPercent: 0 }, runner: { plays: 0, wins: 0, bestDistance: 0 } };
+  try {
+    const s = JSON.parse(localStorage.getItem(STATS_KEY));
+    return s ? { total: { ...def.total, ...s.total }, honey: { ...def.honey, ...s.honey }, splat: { ...def.splat, ...s.splat }, runner: { ...def.runner, ...s.runner } } : def;
+  } catch { return def; }
+}
+
+function recordGameResult(gameKey, isWin, recordValue = 0) {
+  const stats = getStats();
+  stats.total.plays += 1;
+  if (stats[gameKey]) stats[gameKey].plays += 1;
+  if (isWin) {
+    stats.total.wins += 1;
+    if (stats[gameKey]) stats[gameKey].wins += 1;
+  }
+  if (gameKey === 'splat' && recordValue > (stats.splat.bestPercent || 0)) {
+    stats.splat.bestPercent = Number(recordValue.toFixed(1));
+  }
+  if (gameKey === 'runner' && recordValue > (stats.runner.bestDistance || 0)) {
+    stats.runner.bestDistance = Math.floor(recordValue);
+  }
+  localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+}
+
+function loadSharedProfile(onMemeLoaded) {
+  const savedName = localStorage.getItem(STORAGE_KEY_NAME);
+  const nameInput = document.getElementById('player-name');
+  if (nameInput && savedName) nameInput.value = savedName;
+  if (nameInput) {
+    nameInput.addEventListener('input', (e) => {
+      const v = e.target.value.trim();
+      if (v) localStorage.setItem(STORAGE_KEY_NAME, v);
+    });
+  }
+  const savedMeme = localStorage.getItem(STORAGE_KEY_MEME);
+  if (savedMeme && onMemeLoaded) {
+    onMemeLoaded(savedMeme);
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => loadSharedProfile());
+
+const socket = io('/honey');
+let myId = null, isHost = false, gameState = 'menu';
+const otherPlayers = {};
+const tiles = {};
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1a2e);
+scene.fog = new THREE.Fog(0x1a1a2e, 20, 60);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(10, 25, 10);
+scene.add(dirLight);
+
+const myColor = '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
+const myMesh = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.4, 0.4, 1.2, 16),
+  new THREE.MeshLambertMaterial({ color: myColor })
+);
+scene.add(myMesh);
+
+const LAYER_HEIGHTS = [10, 4, -2];
+const LAYER_COLORS = [0xffd700, 0xff8c00, 0xff3366];
+const HEX_RADIUS = 1.3;
+
+function buildStage() {
+  Object.values(tiles).forEach(t => scene.remove(t.mesh));
+  for (let k in tiles) delete tiles[k];
+  const hexGeo = new THREE.CylinderGeometry(HEX_RADIUS * 0.95, HEX_RADIUS * 0.95, 0.3, 6);
+  const gridRadius = 4;
+  LAYER_HEIGHTS.forEach((y, layerIdx) => {
+    for (let q = -gridRadius; q <= gridRadius; q++) {
+      for (let r = -gridRadius; r <= gridRadius; r++) {
+        if (Math.abs(q + r) > gridRadius) continue;
+        const x = HEX_RADIUS * Math.sqrt(3) * (q + r / 2);
+        const z = HEX_RADIUS * 1.5 * r;
+        const id = `${layerIdx}_${q}_${r}`;
+        const mesh = new THREE.Mesh(hexGeo, new THREE.MeshLambertMaterial({ color: LAYER_COLORS[layerIdx] }));
+        mesh.position.set(x, y, z);
+        scene.add(mesh);
+        tiles[id] = { id, mesh, x, y, z, broken: false, fading: false };
+      }
+    }
+  });
+}
+
+function getPlayerInfo() {
+  return { name: document.getElementById('player-name').value || 'Player', color: myColor };
+}
+function joinRandom() { socket.emit('joinRandom', getPlayerInfo()); }
+function createPrivate() { socket.emit('createPrivate', getPlayerInfo()); }
+function joinPrivate() {
+  const roomId = document.getElementById('room-input').value.trim();
+  if (roomId) socket.emit('joinPrivate', { roomId, ...getPlayerInfo() });
+}
+function requestStart() { socket.emit('startGame'); }
+
+socket.on('errorMsg', msg => document.getElementById('error-text').innerText = msg);
+
+socket.on('joinedRoom', (data) => {
+  myId = socket.id;
+  isHost = data.isHost;
+  document.getElementById('menu-box').classList.add('hidden');
+  document.getElementById('lobby-box').classList.remove('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  if (data.isPrivate) {
+    document.getElementById('lobby-title').innerText = '友達対戦ルーム';
+    document.getElementById('room-code-display').innerText = `合言葉: ${data.roomId}`;
+    document.getElementById('hud-room').innerText = `合言葉: ${data.roomId}`;
+  } else {
+    document.getElementById('lobby-title').innerText = 'ランダムマッチ待機中';
+    document.getElementById('hud-room').innerText = 'ランダムマッチ';
+  }
+  if (isHost) {
+    document.getElementById('start-btn').classList.remove('hidden');
+    document.getElementById('wait-hint').classList.add('hidden');
+  }
+  Object.values(data.players).forEach(p => {
+    if (p.id === myId) myMesh.position.set(p.x, p.y, p.z);
+    else addOtherPlayer(p);
+  });
+  updatePlayerList();
+  buildStage();
+});
+
+socket.on('playerJoined', p => { addOtherPlayer(p); updatePlayerList(); });
+socket.on('playerLeft', id => {
+  if (otherPlayers[id]) {
+    scene.remove(otherPlayers[id].mesh);
+    delete otherPlayers[id];
+    updatePlayerList();
+  }
+});
+
+function addOtherPlayer(p) {
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.4, 0.4, 1.2, 16),
+    new THREE.MeshLambertMaterial({ color: p.color })
+  );
+  mesh.position.set(p.x, p.y, p.z);
+  scene.add(mesh);
+  otherPlayers[p.id] = { mesh, name: p.name, targetPos: new THREE.Vector3(p.x, p.y, p.z), alive: true };
+}
+
+function updatePlayerList() {
+  const count = Object.keys(otherPlayers).length + 1;
+  document.getElementById('hud-players').innerText = `参加者: ${count}人`;
+  const names = ['自分', ...Object.values(otherPlayers).map(p => p.name)];
+  document.getElementById('player-list').innerHTML = '<b>参加メンバー:</b><br>' + names.join(', ');
+}
+
+socket.on('gameStarted', () => {
+  buildStage();
+  document.getElementById('ui-layer').classList.add('hidden');
+  gameState = 'playing';
+  vy = 0;
+  myAlive = true;
+  Object.values(otherPlayers).forEach(op => op.alive = true);
+  showMsg('START!');
+});
+
+socket.on('playerMoved', data => {
+  if (otherPlayers[data.id]) otherPlayers[data.id].targetPos.set(data.x, data.y, data.z);
+});
+
+socket.on('playerEliminated', id => {
+  if (otherPlayers[id]) otherPlayers[id].alive = false;
+});
+
+socket.on('tileBroken', tileId => {
+  const t = tiles[tileId];
+  if (t && !t.broken) {
+    t.broken = true;
+    t.mesh.material.color.setHex(0xffffff);
+    setTimeout(() => { t.mesh.visible = false; }, 350);
+  }
+});
+
+socket.on('gameOver', ({ winner, winnerId }) => {
+  gameState = 'waiting';
+  recordGameResult('honey', winnerId === socket.id);
+  showMsg(`勝者: ${winner}！`);
+  setTimeout(() => {
+    document.getElementById('ui-layer').classList.remove('hidden');
+    myMesh.position.set(0, 12, 0);
+  }, 3000);
+});
+
+function showMsg(text) {
+  const el = document.getElementById('msg');
+  el.innerText = text;
+  setTimeout(() => { el.innerText = ''; }, 2000);
+}
+
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+let vy = 0, isGrounded = false, myAlive = true;
+const SPEED = 0.14, GRAVITY = -0.015, JUMP = 0.28;
+
+setInterval(() => {
+  if (gameState === 'playing' && myAlive) {
+    socket.emit('move', {
+      x: Number(myMesh.position.x.toFixed(2)),
+      y: Number(myMesh.position.y.toFixed(2)),
+      z: Number(myMesh.position.z.toFixed(2)),
+      ry: 0
+    });
+  }
+}, 50);
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (gameState === 'playing' && myAlive) {
+    let dx = 0, dz = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) dz -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) dz += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+    if (dx !== 0 || dz !== 0) {
+      const len = Math.hypot(dx, dz);
+      myMesh.position.x += (dx / len) * SPEED;
+      myMesh.position.z += (dz / len) * SPEED;
+    }
+
+    Object.values(otherPlayers).forEach(op => {
+      if (!op.alive) return;
+      const distX = myMesh.position.x - op.mesh.position.x;
+      const distZ = myMesh.position.z - op.mesh.position.z;
+      const distY = Math.abs(myMesh.position.y - op.mesh.position.y);
+      const dist = Math.hypot(distX, distZ);
+      if (dist < 0.8 && distY < 1.0 && dist > 0.001) {
+        const push = (0.8 - dist) * 0.5;
+        myMesh.position.x += (distX / dist) * push;
+        myMesh.position.z += (distZ / dist) * push;
+      }
+    });
+
+    if (keys['Space'] && isGrounded) {
+      vy = JUMP;
+      isGrounded = false;
+    }
+    vy += GRAVITY;
+    myMesh.position.y += vy;
+
+    isGrounded = false;
+    if (vy <= 0) {
+      const footY = myMesh.position.y - 0.6;
+      for (const id in tiles) {
+        const t = tiles[id];
+        if (!t.mesh.visible) continue;
+        if (Math.abs(footY - (t.y + 0.15)) < 0.25) {
+          const dist = Math.hypot(myMesh.position.x - t.x, myMesh.position.z - t.z);
+          if (dist < HEX_RADIUS * 0.9) {
+            myMesh.position.y = t.y + 0.15 + 0.6;
+            vy = 0;
+            isGrounded = true;
+            if (!t.fading) {
+              t.fading = true;
+              socket.emit('stepTile', t.id);
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    if (myMesh.position.y < -8) {
+      myAlive = false;
+      showMsg('脱落！観戦中...');
+      socket.emit('eliminated');
+    }
+  }
+
+  Object.values(otherPlayers).forEach(op => op.mesh.position.lerp(op.targetPos, 0.25));
+  camera.position.set(myMesh.position.x, myMesh.position.y + 7, myMesh.position.z + 10);
+  camera.lookAt(myMesh.position.x, myMesh.position.y, myMesh.position.z);
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

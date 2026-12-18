@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MEME 3D GAME PORTAL | 無料ブラウザ対戦ゲーム集</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #121225; color: #fff; }
+  header { background: #16213e; padding: 20px; text-align: center; border-bottom: 2px solid #0f3460; }
+  header h1 { margin: 0 0 8px 0; font-size: 26px; color: #ffd700; }
+  .profile-bar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-top: 14px; }
+  .profile-bar input { padding: 8px 12px; border-radius: 6px; border: none; font-size: 14px; width: 150px; }
+  .meme-btn { background: #0f3460; color: #fff; border: 2px solid transparent; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .meme-btn.active { border-color: #ffd700; background: #1f4068; }
+  #global-stats-summary { background: #0f3460; color: #ffd700; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: bold; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+  .ad-box { background: #1a1a2e; border: 1px dashed #444; color: #777; text-align: center; padding: 16px; margin: 16px auto; max-width: 728px; border-radius: 8px; font-size: 12px; }
+  .container { max-width: 960px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+  .card { background: #16213e; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
+  .card h2 { margin: 0 0 10px 0; font-size: 20px; color: #ffd700; }
+  .card p { font-size: 14px; color: #ccc; line-height: 1.5; }
+  .play-btn { display: block; text-align: center; background: #e94560; color: #fff; text-decoration: none; padding: 12px; border-radius: 8px; font-weight: bold; margin-top: 14px; }
+  .play-btn:hover { background: #ff5773; }
+  footer { text-align: center; padding: 24px; font-size: 12px; color: #888; border-top: 1px solid #222; margin-top: 30px; }
+  footer a { color: #aaa; margin: 0 8px; cursor: pointer; text-decoration: underline; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 999; align-items: center; justify-content: center; padding: 16px; }
+  .modal-content { background: #16213e; padding: 24px; border-radius: 12px; max-width: 460px; width: 100%; max-height: 80vh; overflow-y: auto; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎮 MEME 3D GAME PORTAL</h1>
+  <div style="font-size:13px; color:#bbb;">インストール不要・ブラウザですぐ遊べる3Dオンライン対戦ゲーム集</div>
+  <div class="profile-bar">
+    <input id="player-name" type="text" placeholder="ニックネーム" maxlength="10" value="プレイヤー">
+    <div id="meme-selector">
+      <button type="button" class="meme-btn active" data-meme="doge" onclick="selectMeme('doge', this)">🐕 Doge</button>
+      <button type="button" class="meme-btn" data-meme="frog" onclick="selectMeme('frog', this)">🐸 Pepe</button>
+      <button type="button" class="meme-btn" data-meme="cat" onclick="selectMeme('cat', this)">😼 チピ猫</button>
+      <button type="button" class="meme-btn" data-meme="stonks" onclick="selectMeme('stonks', this)">📈 Stonks</button>
+    </div>
+    <div id="global-stats-summary" onclick="openStatsModal()">
+      <span>🏆 通算プレイ: 0回 | 優勝: 0回</span>
+      <span style="background:#e94560; color:#fff; font-size:11px; padding:2px 6px; border-radius:4px;">詳細</span>
+    </div>
+  </div>
+</header>
+
+<div id="portal-ad-top" class="ad-box">広告スペース（728x90 バナー枠）</div>
+
+<div class="container">
+  <div class="card">
+    <div>
+      <h2>🐝 3D ハニードロップ</h2>
+      <p>踏むと消える六角形の足場を渡り歩き、ライバルを押し出して最後まで生き残る3Dサバイバル！</p>
+      <p style="font-size:12px; color:#999;">操作: WASD / 矢印キー移動 + Spaceジャンプ</p>
+    </div>
+    <a href="/honey/" class="play-btn">プレイする</a>
+  </div>
+
+  <div class="card">
+    <div>
+      <h2>🎨 Meme インク塗りバトル</h2>
+      <p>60秒間でアリーナを自分のインクで塗りつぶせ！Memeキャラを操作して陣地を奪い合う3Dシューター。</p>
+      <p style="font-size:12px; color:#999;">操作: WASD移動 + クリック発射 + Shift潜伏</p>
+    </div>
+    <a href="/splat/" class="play-btn">プレイする</a>
+  </div>
+
+  <div class="card">
+    <div>
+      <h2>🏃 3D 奥スクロール・ランナー</h2>
+      <p>全員同じコースで同時スタート！障害物をジャンプとスライディングで避けて最長距離を競う3Dランナー。</p>
+      <p style="font-size:12px; color:#999;">操作: 左右移動 + ジャンプ + スライド（スマホ対応）</p>
+    </div>
+    <a href="/runner/" class="play-btn">プレイする</a>
+  </div>
+</div>
+
+<div id="portal-ad-bottom" class="ad-box">広告スペース（レスポンシブ枠）</div>
+
+<footer>
+  <a onclick="openPolicyModal('privacy')">プライバシーポリシー</a>
+  <a onclick="openPolicyModal('contact')">お問い合わせ・免責事項</a>
+  <div style="margin-top:8px;">&copy; 2026 MEME 3D GAME PORTAL</div>
+</footer>
+
+<!-- 詳細戦績モーダル -->
+<div id="stats-modal" class="modal">
+  <div class="modal-content">
+    <h3 style="margin:0 0 14px 0; text-align:center; color:#ffd700;">🏆 プレイヤー詳細戦績</h3>
+    <div id="modal-total-box" style="background:#0f3460; padding:12px; border-radius:8px; text-align:center; margin-bottom:14px; font-weight:bold;"></div>
+    <div id="modal-game-list" style="display:flex; flex-direction:column; gap:10px; font-size:14px;"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;">
+      <button onclick="resetStats()" style="flex:1; background:#333; color:#aaa; border:none; padding:10px; border-radius:6px; cursor:pointer;">リセット</button>
+      <button onclick="closeStatsModal()" style="flex:2; background:#e94560; color:#fff; border:none; padding:10px; border-radius:6px; cursor:pointer; font-weight:bold;">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- ポリシーモーダル -->
+<div id="policy-modal" class="modal">
+  <div class="modal-content">
+    <h3 id="policy-title" style="margin-top:0; color:#ffd700;"></h3>
+    <div id="policy-body" style="font-size:13px; line-height:1.6; color:#ddd;"></div>
+    <button onclick="document.getElementById('policy-modal').style.display='none'" style="width:100%; margin-top:16px; background:#e94560; color:#fff; border:none; padding:10px; border-radius:6px; cursor:pointer; font-weight:bold;">閉じる</button>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY_NAME = 'meme_portal_player_name';
+const STORAGE_KEY_MEME = 'meme_portal_selected_meme';
+const STATS_KEY = 'meme_portal_stats_v1';
+
+function selectMeme(type, el) {
+  localStorage.setItem(STORAGE_KEY_MEME, type);
+  document.querySelectorAll('.meme-btn').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+}
+
+document.getElementById('player-name').addEventListener('input', (e) => {
+  const val = e.target.value.trim();
+  if (val) localStorage.setItem(STORAGE_KEY_NAME, val);
+});
+
+function getStats() {
+  const def = { total: { plays: 0, wins: 0 }, honey: { plays: 0, wins: 0 }, splat: { plays: 0, wins: 0, bestPercent: 0 }, runner: { plays: 0, wins: 0, bestDistance: 0 } };
+  try {
+    const s = JSON.parse(localStorage.getItem(STATS_KEY));
+    return s ? { total: { ...def.total, ...s.total }, honey: { ...def.honey, ...s.honey }, splat: { ...def.splat, ...s.splat }, runner: { ...def.runner, ...s.runner } } : def;
+  } catch { return def; }
+}
+
+function renderStatsUI() {
+  const stats = getStats();
+  const bar = document.querySelector('#global-stats-summary span:first-child');
+  if (bar) bar.innerText = `🏆 通算プレイ: ${stats.total.plays}回 | 優勝: ${stats.total.wins}回`;
+}
+
+function openStatsModal() {
+  const stats = getStats();
+  const rate = (w, p) => (p > 0 ? Math.round((w / p) * 100) : 0);
+  document.getElementById('modal-total-box').innerText = `通算: ${stats.total.plays}戦 ${stats.total.wins}勝（勝率 ${rate(stats.total.wins, stats.total.plays)}%）`;
+  const list = [
+    { icon: '🐝', name: '3D ハニードロップ', d: `${stats.honey.plays}戦 ${stats.honey.wins}勝（勝率 ${rate(stats.honey.wins, stats.honey.plays)}%）`, ex: 'サバイバル生存' },
+    { icon: '🎨', name: 'Meme インク塗りバトル', d: `${stats.splat.plays}戦 ${stats.splat.wins}勝（勝率 ${rate(stats.splat.wins, stats.splat.plays)}%）`, ex: `最高塗り面積: ${stats.splat.bestPercent || 0}%` },
+    { icon: '🏃', name: '3D 奥スクロール・ランナー', d: `${stats.runner.plays}戦 ${stats.runner.wins}勝（勝率 ${rate(stats.runner.wins, stats.runner.plays)}%）`, ex: `自己ベスト距離: ${stats.runner.bestDistance || 0}m` }
+  ];
+  document.getElementById('modal-game-list').innerHTML = list.map(g => `
+    <div style="background:#1a1a2e; padding:12px; border-radius:8px; border-left:4px solid #e94560;">
+      <div style="font-weight:bold;">${g.icon} ${g.name}</div>
+      <div style="color:#ddd; margin-top:4px;">${g.d}</div>
+      <div style="color:#ffd700; font-size:12px; margin-top:4px;">${g.ex}</div>
+    </div>
+  `).join('');
+  document.getElementById('stats-modal').style.display = 'flex';
+}
+
+function closeStatsModal() { document.getElementById('stats-modal').style.display = 'none'; }
+function resetStats() {
+  if (confirm('戦績をリセットしますか？')) { localStorage.removeItem(STATS_KEY); renderStatsUI(); openStatsModal(); }
+}
+
+function openPolicyModal(type) {
+  const title = document.getElementById('policy-title');
+  const body = document.getElementById('policy-body');
+  if (type === 'privacy') {
+    title.innerText = 'プライバシーポリシー';
+    body.innerHTML = '<p>当サイトでは、プレイヤー設定や戦績の保存のためにブラウザのlocalStorageを使用します。また、第三者配信の広告サービス（Google AdSense等）を利用する場合があり、ユーザーの興味に応じた広告表示のためにCookieを使用することがあります。</p>';
+  } else {
+    title.innerText = 'お問い合わせ・免責事項';
+    body.innerHTML = '<p>当サイトのゲーム利用により生じた損害等について一切の責任を負いかねます。不具合報告やご連絡はサイト管理者窓口までお問い合わせください。</p>';
+  }
+  document.getElementById('policy-modal').style.display = 'flex';
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  const savedName = localStorage.getItem(STORAGE_KEY_NAME);
+  if (savedName) document.getElementById('player-name').value = savedName;
+  const savedMeme = localStorage.getItem(STORAGE_KEY_MEME);
+  if (savedMeme) {
+    const btn = document.querySelector(`.meme-btn[data-meme="${savedMeme}"]`);
+    if (btn) selectMeme(savedMeme, btn);
+  }
+  renderStatsUI();
+});
+</script>
+</body>
+</html>

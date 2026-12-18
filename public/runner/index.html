@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D 奥スクロール・ランナー オンライン</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: sans-serif; background: #121225; color: #fff; user-select: none; touch-action: none; }
+  #ui-layer { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,0.78); z-index: 10; padding: 12px; overflow-y: auto; }
+  .panel { background: #16213e; padding: 20px; border-radius: 12px; width: 100%; max-width: 360px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.5); margin: 8px 0; }
+  input, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 6px; border: none; font-size: 15px; box-sizing: border-box; }
+  button { background: #e94560; color: white; font-weight: bold; cursor: pointer; }
+  button.sub { background: #0f3460; }
+  .meme-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
+  .meme-btn { background: #0f3460; padding: 8px 4px; font-size: 12px; border: 2px solid transparent; margin: 0; }
+  .meme-btn.active { border-color: #ffd700; background: #1f4068; }
+  .nav-links { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+  .nav-links a { background: #0f3460; color: #ffd700; text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+  .ad-slot { background: #111; border: 1px dashed #444; color: #777; font-size: 11px; padding: 10px; width: 100%; max-width: 360px; text-align: center; border-radius: 6px; margin: 6px 0; }
+  #hud { position: absolute; top: 15px; left: 15px; z-index: 5; pointer-events: none; text-shadow: 1px 1px 3px #000; }
+  #dist-label { font-size: 26px; font-weight: bold; color: #ffd700; }
+  #msg { position: absolute; top: 22%; width: 100%; text-align: center; font-size: 32px; font-weight: bold; text-shadow: 2px 2px 6px #000; pointer-events: none; z-index: 6; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="hud" class="hidden">
+  <div id="dist-label">0m</div>
+  <div style="font-size:12px; margin-top:4px;">A/D(左右): レーン | W/Space: ジャンプ | S: スライド（スマホスワイプ対応）</div>
+</div>
+<div id="msg"></div>
+
+<div id="ui-layer">
+  <div class="ad-slot">広告スペース（ロビー上部バナー）</div>
+  <div id="menu-box" class="panel">
+    <h2 style="margin:0 0 8px 0;">🏃 3D 奥スクロール・ランナー</h2>
+    <input id="player-name" type="text" placeholder="ニックネーム" maxlength="10" value="プレイヤー">
+    <div class="meme-grid">
+      <button type="button" class="meme-btn active" data-meme="doge" onclick="selectMeme('doge', this)">🐕<br>Doge</button>
+      <button type="button" class="meme-btn" data-meme="frog" onclick="selectMeme('frog', this)">🐸<br>Pepe</button>
+      <button type="button" class="meme-btn" data-meme="cat" onclick="selectMeme('cat', this)">😼<br>チピ猫</button>
+      <button type="button" class="meme-btn" data-meme="stonks" onclick="selectMeme('stonks', this)">📈<br>Stonks</button>
+    </div>
+    <button onclick="joinRandom()">ランダムマッチで遊ぶ</button>
+    <hr style="border-color:#0f3460; margin:10px 0;">
+    <button class="sub" onclick="createPrivate()">合言葉の部屋を作る</button>
+    <div style="display:flex; gap:6px; margin-top:6px;">
+      <input id="room-input" type="text" placeholder="4桁の合言葉" maxlength="4" style="margin:0;">
+      <button class="sub" onclick="joinPrivate()" style="margin:0; width:90px;">入室</button>
+    </div>
+    <p id="error-text" style="color:#ff6b6b; font-size:13px; margin:6px 0 0 0;"></p>
+    <div class="nav-links">
+      <a href="/">🏠 ポータル</a>
+      <a href="/honey/">🐝 ハニードロップ</a>
+      <a href="/splat/">🎨 インク塗り</a>
+    </div>
+  </div>
+
+  <div id="lobby-box" class="panel hidden">
+    <h3 id="lobby-title">待機中...</h3>
+    <p id="room-code-display" style="font-size:22px; font-weight:bold; color:#ffd700; margin:6px 0;"></p>
+    <div id="player-list" style="margin:10px 0; text-align:left; font-size:14px;"></div>
+    <button id="start-btn" class="hidden" onclick="requestStart()">レース開始！</button>
+    <p id="wait-hint" style="font-size:13px; color:#aaa;">ホストの開始を待っています...</p>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+const STORAGE_KEY_NAME = 'meme_portal_player_name';
+const STORAGE_KEY_MEME = 'meme_portal_selected_meme';
+const STATS_KEY = 'meme_portal_stats_v1';
+
+function getStats() {
+  const def = { total: { plays: 0, wins: 0 }, honey: { plays: 0, wins: 0 }, splat: { plays: 0, wins: 0, bestPercent: 0 }, runner: { plays: 0, wins: 0, bestDistance: 0 } };
+  try {
+    const s = JSON.parse(localStorage.getItem(STATS_KEY));
+    return s ? { total: { ...def.total, ...s.total }, honey: { ...def.honey, ...s.honey }, splat: { ...def.splat, ...s.splat }, runner: { ...def.runner, ...s.runner } } : def;
+  } catch { return def; }
+}
+
+function recordGameResult(gameKey, isWin, recordValue = 0) {
+  const stats = getStats();
+  stats.total.plays += 1;
+  if (stats[gameKey]) stats[gameKey].plays += 1;
+  if (isWin) {
+    stats.total.wins += 1;
+    if (stats[gameKey]) stats[gameKey].wins += 1;
+  }
+  if (gameKey === 'splat' && recordValue > (stats.splat.bestPercent || 0)) {
+    stats.splat.bestPercent = Number(recordValue.toFixed(1));
+  }
+  if (gameKey === 'runner' && recordValue > (stats.runner.bestDistance || 0)) {
+    stats.runner.bestDistance = Math.floor(recordValue);
+  }
+  localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+}
+
+function loadSharedProfile(onMemeLoaded) {
+  const savedName = localStorage.getItem(STORAGE_KEY_NAME);
+  const nameInput = document.getElementById('player-name');
+  if (nameInput && savedName) nameInput.value = savedName;
+  if (nameInput) {
+    nameInput.addEventListener('input', (e) => {
+      const v = e.target.value.trim();
+      if (v) localStorage.setItem(STORAGE_KEY_NAME, v);
+    });
+  }
+  const savedMeme = localStorage.getItem(STORAGE_KEY_MEME);
+  if (savedMeme && onMemeLoaded) {
+    onMemeLoaded(savedMeme);
+  }
+}
+
+let selectedMeme = 'doge';
+function selectMeme(type, el) {
+  selectedMeme = type;
+  localStorage.setItem(STORAGE_KEY_MEME, type);
+  document.querySelectorAll('.meme-btn').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+}
+window.addEventListener('DOMContentLoaded', () => {
+  loadSharedProfile((m) => {
+    const btn = document.querySelector(`.meme-btn[data-meme="${m}"]`);
+    if (btn) selectMeme(m, btn);
+  });
+});
+
+const socket = io('/runner');
+let myId = null, isHost = false, gameState = 'menu';
+const otherPlayers = {};
+const obstacles = [];
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x121225);
+scene.fog = new THREE.Fog(0x121225, 25, 90);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(10, 20, 15);
+scene.add(dirLight);
+
+const track = new THREE.Mesh(
+  new THREE.BoxGeometry(9, 0.5, 200),
+  new THREE.MeshLambertMaterial({ color: 0x22223b })
+);
+track.position.set(0, -0.25, -80);
+scene.add(track);
+
+function createMemeSprite(memeType, bg) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.arc(64, 64, 58, 0, Math.PI * 2); ctx.fill();
+  ctx.font = '64px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const icons = { doge: '🐕', frog: '🐸', cat: '😼', stonks: '📈' };
+  ctx.fillText(icons[memeType] || '🐕', 64, 68);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+  sp.scale.set(1.6, 1.6, 1);
+  return sp;
+}
+
+let mySprite = createMemeSprite('doge', '#e94560');
+mySprite.position.set(0, 0.8, 0);
+scene.add(mySprite);
+
+function getInfo() {
+  return { name: document.getElementById('player-name').value || 'Runner', meme: selectedMeme };
+}
+function joinRandom() { socket.emit('joinRandom', getInfo()); }
+function createPrivate() { socket.emit('createPrivate', getInfo()); }
+function joinPrivate() {
+  const roomId = document.getElementById('room-input').value.trim();
+  if (roomId) socket.emit('joinPrivate', { roomId, ...getInfo() });
+}
+function requestStart() { socket.emit('startGame'); }
+
+socket.on('errorMsg', msg => document.getElementById('error-text').innerText = msg);
+
+socket.on('joinedRoom', (data) => {
+  myId = socket.id;
+  isHost = data.isHost;
+  document.getElementById('menu-box').classList.add('hidden');
+  document.getElementById('lobby-box').classList.remove('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('lobby-title').innerText = data.isPrivate ? '友達対戦ルーム' : 'ランダムマッチ待機中';
+  document.getElementById('room-code-display').innerText = data.isPrivate ? `合言葉: ${data.roomId}` : '';
+  if (isHost) {
+    document.getElementById('start-btn').classList.remove('hidden');
+    document.getElementById('wait-hint').classList.add('hidden');
+  }
+  scene.remove(mySprite);
+  mySprite = createMemeSprite(selectedMeme, '#e94560');
+  mySprite.position.set(0, 0.8, 0);
+  scene.add(mySprite);
+  Object.values(data.players).forEach(p => { if (p.id !== myId) addOther(p); });
+  updateList();
+});
+
+socket.on('playerJoined', p => { addOther(p); updateList(); });
+socket.on('playerLeft', id => {
+  if (otherPlayers[id]) { scene.remove(otherPlayers[id].sprite); delete otherPlayers[id]; updateList(); }
+});
+
+function addOther(p) {
+  const sp = createMemeSprite(p.meme, '#00e5ff');
+  sp.material.opacity = 0.65;
+  sp.position.set(0, 0.8, 0);
+  scene.add(sp);
+  otherPlayers[p.id] = { sprite: sp, name: p.name, lane: 0, y: 0.8, distance: 0 };
+}
+
+function updateList() {
+  const names = ['自分', ...Object.values(otherPlayers).map(p => p.name)];
+  document.getElementById('player-list').innerHTML = '<b>参加メンバー:</b><br>' + names.join(', ');
+}
+
+// シード付き疑似乱数
+function mulberry32(a) {
+  return function() {
+    let t = a += 0x6D2B79F5;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+let rng = Math.random, nextSpawnDist = 25;
+const LANES = [-2.5, 0, 2.5];
+let laneIdx = 1, vy = 0, isGrounded = true, slideTimer = 0, distance = 0, alive = true;
+
+socket.on('gameStarted', ({ seed }) => {
+  obstacles.forEach(o => scene.remove(o.mesh));
+  obstacles.length = 0;
+  rng = mulberry32(seed);
+  nextSpawnDist = 25;
+  laneIdx = 1; vy = 0; isGrounded = true; slideTimer = 0; distance = 0; alive = true;
+  document.getElementById('ui-layer').classList.add('hidden');
+  document.getElementById('msg').innerText = '';
+  gameState = 'playing';
+});
+
+socket.on('playerUpdated', d => {
+  if (otherPlayers[d.id]) {
+    otherPlayers[d.id].lane = d.lane;
+    otherPlayers[d.id].y = d.y;
+    otherPlayers[d.id].distance = d.distance;
+  }
+});
+
+socket.on('gameOver', ({ ranking }) => {
+  gameState = 'waiting';
+  const isWin = ranking.length > 1 && ranking[0].id === socket.id;
+  recordGameResult('runner', isWin, Math.floor(distance));
+  const top = ranking[0];
+  document.getElementById('msg').innerText = top ? `1位: ${top.name} (${top.distance}m)` : '終了！';
+  setTimeout(() => {
+    document.getElementById('msg').innerText = '';
+    document.getElementById('ui-layer').classList.remove('hidden');
+  }, 4000);
+});
+
+function moveLeft() { if (gameState === 'playing' && alive) laneIdx = Math.max(0, laneIdx - 1); }
+function moveRight() { if (gameState === 'playing' && alive) laneIdx = Math.min(2, laneIdx + 1); }
+function doJump() { if (gameState === 'playing' && alive && isGrounded) { vy = 0.28; isGrounded = false; slideTimer = 0; } }
+function doSlide() { if (gameState === 'playing' && alive && isGrounded) { slideTimer = 35; } }
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'KeyA' || e.code === 'ArrowLeft') moveLeft();
+  if (e.code === 'KeyD' || e.code === 'ArrowRight') moveRight();
+  if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'Space') doJump();
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') doSlide();
+});
+
+let touchX = 0, touchY = 0;
+window.addEventListener('touchstart', e => { touchX = e.touches[0].clientX; touchY = e.touches[0].clientY; });
+window.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - touchX;
+  const dy = e.changedTouches[0].clientY - touchY;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    if (dx > 25) moveRight(); else if (dx < -25) moveLeft();
+  } else {
+    if (dy < -25) doJump(); else if (dy > 25) doSlide();
+  }
+});
+
+setInterval(() => {
+  if (gameState === 'playing' && alive) {
+    socket.emit('updateProgress', { lane: laneIdx - 1, y: Number(mySprite.position.y.toFixed(2)), distance: Number(distance.toFixed(1)) });
+  }
+}, 60);
+
+function spawnObstacle(zPos) {
+  const l = Math.floor(rng() * 3);
+  const isHigh = rng() > 0.65; // 高い障害物はスライディングでくぐる
+  const geo = isHigh ? new THREE.BoxGeometry(2.0, 1.4, 1.0) : new THREE.BoxGeometry(2.0, 1.1, 1.0);
+  const mat = new THREE.MeshLambertMaterial({ color: isHigh ? 0xff9100 : 0xff2a85 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(LANES[l], isHigh ? 1.55 : 0.55, zPos);
+  scene.add(mesh);
+  obstacles.push({ mesh, lane: l, isHigh });
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (gameState === 'playing' && alive) {
+    const speed = Math.min(0.65, 0.28 + distance * 0.00025);
+    distance += speed;
+    document.getElementById('dist-label').innerText = `${Math.floor(distance)}m`;
+
+    while (nextSpawnDist < distance + 90) {
+      spawnObstacle(-(nextSpawnDist - distance));
+      nextSpawnDist += 14 + rng() * 8;
+    }
+
+    mySprite.position.x += (LANES[laneIdx] - mySprite.position.x) * 0.25;
+    vy -= 0.015;
+    mySprite.position.y += vy;
+    if (mySprite.position.y <= 0.8) { mySprite.position.y = 0.8; vy = 0; isGrounded = true; }
+
+    if (slideTimer > 0) {
+      slideTimer--;
+      mySprite.scale.set(1.6, 0.8, 1);
+    } else {
+      mySprite.scale.set(1.6, 1.6, 1);
+    }
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i];
+      o.mesh.position.z += speed;
+      if (Math.abs(o.mesh.position.z) < 0.7 && o.lane === laneIdx) {
+        const hitLow = !o.isHigh && mySprite.position.y < 1.3;
+        const hitHigh = o.isHigh && slideTimer <= 0;
+        if (hitLow || hitHigh) {
+          alive = false;
+          document.getElementById('msg').innerText = `クラッシュ！記録: ${Math.floor(distance)}m`;
+          socket.emit('crashed', { distance });
+        }
+      }
+      if (o.mesh.position.z > 10) {
+        scene.remove(o.mesh);
+        obstacles.splice(i, 1);
+      }
+    }
+  }
+
+  Object.values(otherPlayers).forEach(op => {
+    op.sprite.position.x = op.lane * 2.5;
+    op.sprite.position.y = op.y;
+    op.sprite.position.z = -(op.distance - distance);
+  });
+
+  camera.position.set(0, 4.5, 8);
+  camera.lookAt(0, 1.2, -10);
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

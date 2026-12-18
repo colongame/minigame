@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meme インク塗りバトル 3D</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: sans-serif; background: #121225; color: #fff; user-select: none; }
+  #ui-layer { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,0.78); z-index: 10; padding: 12px; overflow-y: auto; }
+  .panel { background: #16213e; padding: 20px; border-radius: 12px; width: 100%; max-width: 360px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.5); margin: 8px 0; }
+  input, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 6px; border: none; font-size: 15px; box-sizing: border-box; }
+  button { background: #e94560; color: white; font-weight: bold; cursor: pointer; }
+  button.sub { background: #0f3460; }
+  .meme-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
+  .meme-btn { background: #0f3460; padding: 8px 4px; font-size: 12px; border: 2px solid transparent; margin: 0; }
+  .meme-btn.active { border-color: #ffd700; background: #1f4068; }
+  .nav-links { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+  .nav-links a { background: #0f3460; color: #ffd700; text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+  .ad-slot { background: #111; border: 1px dashed #444; color: #777; font-size: 11px; padding: 10px; width: 100%; max-width: 360px; text-align: center; border-radius: 6px; margin: 6px 0; }
+  #hud { position: absolute; top: 15px; left: 15px; z-index: 5; pointer-events: none; text-shadow: 1px 1px 3px #000; }
+  #timer { font-size: 28px; font-weight: bold; color: #ffd700; }
+  #msg { position: absolute; top: 22%; width: 100%; text-align: center; font-size: 32px; font-weight: bold; text-shadow: 2px 2px 6px #000; pointer-events: none; z-index: 6; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="hud" class="hidden">
+  <div id="timer">60</div>
+  <div id="ink-bar">インク: 100%</div>
+  <div style="font-size:12px; margin-top:4px;">WASD移動 | 左クリック発射 | Shift潜伏回復</div>
+</div>
+<div id="msg"></div>
+
+<div id="ui-layer">
+  <div class="ad-slot">広告スペース（ロビー上部バナー）</div>
+  <div id="menu-box" class="panel">
+    <h2 style="margin:0 0 8px 0;">🎨 Meme インク塗りバトル</h2>
+    <input id="player-name" type="text" placeholder="ニックネーム" maxlength="10" value="プレイヤー">
+    <div class="meme-grid">
+      <button type="button" class="meme-btn active" data-meme="doge" onclick="selectMeme('doge', this)">🐕<br>Doge</button>
+      <button type="button" class="meme-btn" data-meme="frog" onclick="selectMeme('frog', this)">🐸<br>Pepe</button>
+      <button type="button" class="meme-btn" data-meme="cat" onclick="selectMeme('cat', this)">😼<br>チピ猫</button>
+      <button type="button" class="meme-btn" data-meme="stonks" onclick="selectMeme('stonks', this)">📈<br>Stonks</button>
+    </div>
+    <button onclick="joinRandom()">ランダムマッチで遊ぶ</button>
+    <hr style="border-color:#0f3460; margin:10px 0;">
+    <button class="sub" onclick="createPrivate()">合言葉の部屋を作る</button>
+    <div style="display:flex; gap:6px; margin-top:6px;">
+      <input id="room-input" type="text" placeholder="4桁の合言葉" maxlength="4" style="margin:0;">
+      <button class="sub" onclick="joinPrivate()" style="margin:0; width:90px;">入室</button>
+    </div>
+    <p id="error-text" style="color:#ff6b6b; font-size:13px; margin:6px 0 0 0;"></p>
+    <div class="nav-links">
+      <a href="/">🏠 ポータル</a>
+      <a href="/honey/">🐝 ハニードロップ</a>
+      <a href="/runner/">🏃 ランナー</a>
+    </div>
+  </div>
+
+  <div id="lobby-box" class="panel hidden">
+    <h3 id="lobby-title">待機中...</h3>
+    <p id="room-code-display" style="font-size:22px; font-weight:bold; color:#ffd700; margin:6px 0;"></p>
+    <div id="player-list" style="margin:10px 0; text-align:left; font-size:14px;"></div>
+    <button id="start-btn" class="hidden" onclick="requestStart()">バトル開始（60秒）</button>
+    <p id="wait-hint" style="font-size:13px; color:#aaa;">ホストの開始を待っています...</p>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+const STORAGE_KEY_NAME = 'meme_portal_player_name';
+const STORAGE_KEY_MEME = 'meme_portal_selected_meme';
+const STATS_KEY = 'meme_portal_stats_v1';
+
+function getStats() {
+  const def = { total: { plays: 0, wins: 0 }, honey: { plays: 0, wins: 0 }, splat: { plays: 0, wins: 0, bestPercent: 0 }, runner: { plays: 0, wins: 0, bestDistance: 0 } };
+  try {
+    const s = JSON.parse(localStorage.getItem(STATS_KEY));
+    return s ? { total: { ...def.total, ...s.total }, honey: { ...def.honey, ...s.honey }, splat: { ...def.splat, ...s.splat }, runner: { ...def.runner, ...s.runner } } : def;
+  } catch { return def; }
+}
+
+function recordGameResult(gameKey, isWin, recordValue = 0) {
+  const stats = getStats();
+  stats.total.plays += 1;
+  if (stats[gameKey]) stats[gameKey].plays += 1;
+  if (isWin) {
+    stats.total.wins += 1;
+    if (stats[gameKey]) stats[gameKey].wins += 1;
+  }
+  if (gameKey === 'splat' && recordValue > (stats.splat.bestPercent || 0)) {
+    stats.splat.bestPercent = Number(recordValue.toFixed(1));
+  }
+  if (gameKey === 'runner' && recordValue > (stats.runner.bestDistance || 0)) {
+    stats.runner.bestDistance = Math.floor(recordValue);
+  }
+  localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+}
+
+function loadSharedProfile(onMemeLoaded) {
+  const savedName = localStorage.getItem(STORAGE_KEY_NAME);
+  const nameInput = document.getElementById('player-name');
+  if (nameInput && savedName) nameInput.value = savedName;
+  if (nameInput) {
+    nameInput.addEventListener('input', (e) => {
+      const v = e.target.value.trim();
+      if (v) localStorage.setItem(STORAGE_KEY_NAME, v);
+    });
+  }
+  const savedMeme = localStorage.getItem(STORAGE_KEY_MEME);
+  if (savedMeme && onMemeLoaded) {
+    onMemeLoaded(savedMeme);
+  }
+}
+
+let selectedMeme = 'doge';
+function selectMeme(type, el) {
+  selectedMeme = type;
+  localStorage.setItem(STORAGE_KEY_MEME, type);
+  document.querySelectorAll('.meme-btn').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+}
+window.addEventListener('DOMContentLoaded', () => {
+  loadSharedProfile((m) => {
+    const btn = document.querySelector(`.meme-btn[data-meme="${m}"]`);
+    if (btn) selectMeme(m, btn);
+  });
+});
+
+const socket = io('/splat');
+let myId = null, isHost = false, gameState = 'menu', myColor = '#ff2a85';
+const otherPlayers = {};
+const bullets = [];
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x121225);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 120);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+dirLight.position.set(15, 30, 15);
+scene.add(dirLight);
+
+// インク塗り用Canvasテクスチャ（50x50アリーナ）
+const paintCanvas = document.createElement('canvas');
+paintCanvas.width = 512;
+paintCanvas.height = 512;
+const paintCtx = paintCanvas.getContext('2d');
+function clearArena() {
+  paintCtx.fillStyle = '#2a2a40';
+  paintCtx.fillRect(0, 0, 512, 512);
+  paintCtx.strokeStyle = '#3a3a55';
+  paintCtx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 32) {
+    paintCtx.beginPath(); paintCtx.moveTo(i, 0); paintCtx.lineTo(i, 512); paintCtx.stroke();
+    paintCtx.beginPath(); paintCtx.moveTo(0, i); paintCtx.lineTo(512, i); paintCtx.stroke();
+  }
+  floorTex.needsUpdate = true;
+}
+const floorTex = new THREE.CanvasTexture(paintCanvas);
+clearArena();
+
+const floorMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(50, 50),
+  new THREE.MeshLambertMaterial({ map: floorTex })
+);
+floorMesh.rotation.x = -Math.PI / 2;
+scene.add(floorMesh);
+
+function createMemeSprite(memeType, colorHex) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = colorHex;
+  ctx.beginPath(); ctx.arc(64, 64, 58, 0, Math.PI * 2); ctx.fill();
+  ctx.font = '64px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const icons = { doge: '🐕', frog: '🐸', cat: '😼', stonks: '📈' };
+  ctx.fillText(icons[memeType] || '🐕', 64, 68);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+  sp.scale.set(2.2, 2.2, 1);
+  return sp;
+}
+
+let mySprite = createMemeSprite('doge', myColor);
+mySprite.position.set(0, 1.1, 0);
+scene.add(mySprite);
+
+function getInfo() {
+  return { name: document.getElementById('player-name').value || 'Player', meme: selectedMeme };
+}
+function joinRandom() { socket.emit('joinRandom', getInfo()); }
+function createPrivate() { socket.emit('createPrivate', getInfo()); }
+function joinPrivate() {
+  const roomId = document.getElementById('room-input').value.trim();
+  if (roomId) socket.emit('joinPrivate', { roomId, ...getInfo() });
+}
+function requestStart() { socket.emit('startGame'); }
+
+socket.on('errorMsg', msg => document.getElementById('error-text').innerText = msg);
+
+socket.on('joinedRoom', (data) => {
+  myId = socket.id;
+  isHost = data.isHost;
+  document.getElementById('menu-box').classList.add('hidden');
+  document.getElementById('lobby-box').classList.remove('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('lobby-title').innerText = data.isPrivate ? '友達対戦ルーム' : 'ランダムマッチ待機中';
+  document.getElementById('room-code-display').innerText = data.isPrivate ? `合言葉: ${data.roomId}` : '';
+  if (isHost) {
+    document.getElementById('start-btn').classList.remove('hidden');
+    document.getElementById('wait-hint').classList.add('hidden');
+  }
+  Object.values(data.players).forEach(p => {
+    if (p.id === myId) {
+      myColor = p.color;
+      scene.remove(mySprite);
+      mySprite = createMemeSprite(p.meme, p.color);
+      mySprite.position.set(p.x, 1.1, p.z);
+      scene.add(mySprite);
+    } else {
+      addOther(p);
+    }
+  });
+  updateList();
+});
+
+socket.on('playerJoined', p => { addOther(p); updateList(); });
+socket.on('playerLeft', id => {
+  if (otherPlayers[id]) { scene.remove(otherPlayers[id].sprite); delete otherPlayers[id]; updateList(); }
+});
+
+function addOther(p) {
+  const sp = createMemeSprite(p.meme, p.color);
+  sp.position.set(p.x, 1.1, p.z);
+  scene.add(sp);
+  otherPlayers[p.id] = { sprite: sp, name: p.name, target: new THREE.Vector3(p.x, 1.1, p.z) };
+}
+
+function updateList() {
+  const names = ['自分', ...Object.values(otherPlayers).map(p => p.name)];
+  document.getElementById('player-list').innerHTML = '<b>参加メンバー:</b><br>' + names.join(', ');
+}
+
+let timeLeft = 60, timerInterval = null;
+socket.on('gameStarted', ({ duration }) => {
+  clearArena();
+  document.getElementById('ui-layer').classList.add('hidden');
+  gameState = 'playing';
+  ink = 100;
+  timeLeft = duration;
+  document.getElementById('timer').innerText = timeLeft;
+  clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    timeLeft = Math.max(0, timeLeft - 1);
+    document.getElementById('timer').innerText = timeLeft;
+  }, 1000);
+});
+
+socket.on('playerMoved', d => {
+  if (otherPlayers[d.id]) otherPlayers[d.id].target.set(d.x, 1.1, d.z);
+});
+
+socket.on('inkSplatted', ({ x, z, radius, color }) => {
+  const cx = ((x + 25) / 50) * 512;
+  const cz = ((z + 25) / 50) * 512;
+  const cr = (radius / 50) * 512;
+  paintCtx.fillStyle = color;
+  paintCtx.beginPath();
+  paintCtx.arc(cx, cz, cr, 0, Math.PI * 2);
+  paintCtx.fill();
+  floorTex.needsUpdate = true;
+});
+
+socket.on('gameOver', ({ ranking }) => {
+  gameState = 'waiting';
+  clearInterval(timerInterval);
+  const me = ranking.find(r => r.id === socket.id);
+  const isWin = ranking.length > 1 && ranking[0].id === socket.id;
+  recordGameResult('splat', isWin, me ? me.percent : 0);
+  const top = ranking[0];
+  document.getElementById('msg').innerText = top ? `1位: ${top.name} (${top.percent}%)` : '終了！';
+  setTimeout(() => {
+    document.getElementById('msg').innerText = '';
+    document.getElementById('ui-layer').classList.remove('hidden');
+  }, 4000);
+});
+
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+let ink = 100, aimAngle = 0;
+window.addEventListener('mousemove', (e) => {
+  const nx = (e.clientX / window.innerWidth) * 2 - 1;
+  const nz = (e.clientY / window.innerHeight) * 2 - 1;
+  aimAngle = Math.atan2(nz, nx);
+});
+
+window.addEventListener('mousedown', () => {
+  if (gameState !== 'playing' || ink < 8) return;
+  ink -= 8;
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.35, 8, 8),
+    new THREE.MeshBasicMaterial({ color: myColor })
+  );
+  mesh.position.set(mySprite.position.x, 1.2, mySprite.position.z);
+  scene.add(mesh);
+  bullets.push({
+    mesh,
+    vx: Math.cos(aimAngle) * 0.65,
+    vy: 0.22,
+    vz: Math.sin(aimAngle) * 0.65
+  });
+});
+
+setInterval(() => {
+  if (gameState === 'playing') {
+    socket.emit('move', { x: Number(mySprite.position.x.toFixed(2)), z: Number(mySprite.position.z.toFixed(2)), ry: aimAngle });
+  }
+}, 50);
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (gameState === 'playing') {
+    const hiding = keys['ShiftLeft'] || keys['ShiftRight'];
+    const speed = hiding ? 0.24 : 0.16;
+    mySprite.scale.set(hiding ? 1.2 : 2.2, hiding ? 0.8 : 2.2, 1);
+    if (hiding) ink = Math.min(100, ink + 0.6);
+    else ink = Math.min(100, ink + 0.1);
+    document.getElementById('ink-bar').innerText = `インク: ${Math.floor(ink)}%`;
+
+    let dx = 0, dz = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) dz -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) dz += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+    if (dx !== 0 || dz !== 0) {
+      const len = Math.hypot(dx, dz);
+      mySprite.position.x = Math.max(-24, Math.min(24, mySprite.position.x + (dx / len) * speed));
+      mySprite.position.z = Math.max(-24, Math.min(24, mySprite.position.z + (dz / len) * speed));
+    }
+  }
+
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.mesh.position.x += b.vx;
+    b.mesh.position.y += b.vy;
+    b.mesh.position.z += b.vz;
+    b.vy -= 0.018;
+    if (b.mesh.position.y <= 0.1) {
+      socket.emit('paint', { x: b.mesh.position.x, z: b.mesh.position.z, radius: 2.4 });
+      scene.remove(b.mesh);
+      bullets.splice(i, 1);
+    }
+  }
+
+  Object.values(otherPlayers).forEach(op => op.sprite.position.lerp(op.target, 0.25));
+  camera.position.set(mySprite.position.x, 16, mySprite.position.z + 16);
+  camera.lookAt(mySprite.position.x, 0, mySprite.position.z);
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
